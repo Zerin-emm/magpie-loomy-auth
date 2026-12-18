@@ -8,7 +8,11 @@
 // on the website with its session cookie, when the account has one. Request shapes are ported from aimod-cc/agent2api
 // (MIT), providers/loomy, rewritten for magpie's plugin API.
 
-import { createHash, createHmac, randomUUID } from "node:crypto"
+import { createDecipheriv, createHash, createHmac, randomUUID } from "node:crypto"
+import { execFileSync } from "node:child_process"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 
 const ID = "loomy"
 const NAME = "Loomy（讯飞）"
@@ -164,6 +168,104 @@ function webSessionOf(raw) {
   return v
 }
 
+// Windows DPAPI unprotect for Chromium's os_crypt key (Local State).
+function dpapiUnprotect(base64) {
+  try {
+    const script = [
+      "Add-Type -AssemblyName System.Security",
+      "$raw = [Convert]::FromBase64String($env:LOOMY_DPAPI_INPUT)",
+      "$key = [System.Security.Cryptography.ProtectedData]::Unprotect($raw, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)",
+      "[Convert]::ToBase64String($key)",
+    ].join("; ")
+    const out = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 10000,
+      env: { ...process.env, LOOMY_DPAPI_INPUT: base64 },
+    })
+    return Buffer.from(String(out).trim(), "base64")
+  } catch {
+    return null
+  }
+}
+
+// Chromium v10/v11 cookie: nonce(12) + ciphertext + tag(16); newer builds
+// prefix the plaintext with SHA-256(host_key).
+function decryptChromiumCookie(encrypted, key, host) {
+  const ev = Buffer.from(encrypted ?? [])
+  if (ev.length < 31) return ""
+  const prefix = ev.subarray(0, 3).toString()
+  if (prefix !== "v10" && prefix !== "v11") return ""
+  try {
+    const nonce = ev.subarray(3, 15)
+    const tag = ev.subarray(ev.length - 16)
+    const body = ev.subarray(15, ev.length - 16)
+    const d = createDecipheriv("aes-256-gcm", key, nonce)
+    d.setAuthTag(tag)
+    let plain = Buffer.concat([d.update(body), d.final()])
+    const digest = createHash("sha256").update(host).digest()
+    if (plain.length > digest.length && plain.subarray(0, digest.length).equals(digest)) plain = plain.subarray(digest.length)
+    return plain.toString("utf8")
+  } catch {
+    return ""
+  }
+}
+
+// Read loomy_web_session from the official Loomy desktop client's cookie
+// jar (Electron partition "loomy-auth"). This is what makes the daily
+// check-in work for an account that only did SMS/pasted gateway sign-in.
+// Windows only; returns "" when unavailable or disabled.
+async function readOfficialWebSession() {
+  if (process.platform !== "win32") return ""
+  if (process.env.LOOMY_DISABLE_OFFICIAL_COOKIE === "1") return ""
+  try {
+    const userData = process.env.LOOMY_USER_DATA?.trim() || path.join(os.homedir(), ".loomy")
+    const dbPath = process.env.LOOMY_COOKIE_DB?.trim() || path.join(userData, "Partitions", "loomy-auth", "Network", "Cookies")
+    const statePath = path.join(userData, "Local State")
+    if (!fs.existsSync(dbPath) || !fs.existsSync(statePath)) return ""
+    const state = JSON.parse(fs.readFileSync(statePath, "utf8"))
+    const encryptedKey = state?.os_crypt?.encrypted_key
+    if (typeof encryptedKey !== "string") return ""
+    const keyBytes = Buffer.from(encryptedKey, "base64")
+    if (keyBytes.subarray(0, 5).toString() !== "DPAPI") return ""
+    const key = dpapiUnprotect(keyBytes.subarray(5).toString("base64"))
+    if (!key || key.length !== 32) return ""
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "loomy-web-session-"))
+    try {
+      for (const suffix of ["", "-wal", "-shm"]) {
+        const from = dbPath + suffix
+        if (fs.existsSync(from)) fs.copyFileSync(from, path.join(dir, "Cookies" + suffix))
+      }
+      let DatabaseSync
+      try {
+        ;({ DatabaseSync } = await import("node:sqlite"))
+      } catch {
+        return ""
+      }
+      const db = new DatabaseSync(path.join(dir, "Cookies"), { readOnly: true })
+      let rows
+      try {
+        rows = db
+          .prepare("select host_key, name, encrypted_value, cast(expires_utc as text) as expires_utc from cookies where name = 'loomy_web_session' order by expires_utc desc")
+          .all()
+      } finally {
+        db.close()
+      }
+      for (const row of rows) {
+        const host = String(row.host_key ?? "")
+        if (host !== "loomy.xunfei.cn" && !host.endsWith(".xunfei.cn")) continue
+        const value = webSessionOf(decryptChromiumCookie(row.encrypted_value, key, host))
+        if (value) return value
+      }
+      return ""
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  } catch {
+    return ""
+  }
+}
+
 // what a refused check-in's reply said: its error code and message as
 // fields, else the first ~200 characters of its body
 function webSaid(payload, text) {
@@ -177,7 +279,7 @@ function webSaid(payload, text) {
 }
 
 const NO_WEB_SESSION =
-  "未签到：Loomy 的每日签到要用网页会话 loomy_web_session，这个账号没有。请在 loomy.xunfei.cn 网页登录，从浏览器 Cookie 复制 loomy_web_session 的值，重新登录这个账号时填入（客户端登录的 session 不能代替它）"
+  "未签到：Loomy 的每日签到要用网页会话 loomy_web_session，这个账号没有；自动读取本机 Loomy 客户端登录也失败了。请在 loomy.xunfei.cn 网页登录（或打开 Loomy 桌面端网页登录）后，从浏览器 Cookie 复制 loomy_web_session 的值，重新登录这个账号时填入（客户端登录的 session 不能代替它）"
 
 // totalOf is the account's whole credits as the window routing reads: the
 // daily wallet (spent of its limit when the vendor tells the pair, else only
@@ -1031,7 +1133,7 @@ function publicHttps(href) {
 const WEB_SESSION_PROMPT = {
   type: "password",
   key: "webSession",
-  message: "网页会话 loomy_web_session（可选，每日签到要用：loomy.xunfei.cn 网页登录后从浏览器 Cookie 复制）",
+  message: "网页会话 loomy_web_session（可选；留空会自动尝试读取本机 Loomy 客户端登录，读不到再贴 loomy.xunfei.cn 网页 Cookie）",
   required: false,
   validate: (v) => (!String(v ?? "").trim() || webSessionOf(v) ? undefined : "这不像 loomy_web_session 的值：只填 Cookie 里它的值"),
 }
@@ -1054,6 +1156,7 @@ export async function LoomyAuthPlugin({ client } = {}) {
       if (!phone) return { type: "failed", error: "请填写 11 位中国大陆手机号" }
       const web = webSessionInput(inputs)
       if (web.error) return { type: "failed", error: web.error }
+      const webSession = web.session || (await readOfficialWebSession())
       // send the code now; the code the user pastes next completes it
       let msgid
       try {
@@ -1095,7 +1198,7 @@ export async function LoomyAuthPlugin({ client } = {}) {
               ...(userId ? { uid: userId } : {}),
               userId,
               source: "sms",
-              ...(web.session ? { webSession: web.session } : {}),
+              ...(webSession ? { webSession } : {}),
             }
           } catch (e) {
             return { type: "failed", error: String(e?.message ?? e) }
@@ -1116,6 +1219,7 @@ export async function LoomyAuthPlugin({ client } = {}) {
       if (!session) return { type: "failed", error: "session 必填" }
       const web = webSessionInput(inputs)
       if (web.error) return { type: "failed", error: web.error }
+      const webSession = web.session || (await readOfficialWebSession())
       return {
         url: "",
         instructions: "已取到粘贴的 session，确认即完成登录。",
@@ -1130,7 +1234,7 @@ export async function LoomyAuthPlugin({ client } = {}) {
           expires: 0,
           accountId: pastedName(session),
           source: "manual",
-          ...(web.session ? { webSession: web.session } : {}),
+          ...(webSession ? { webSession } : {}),
         }),
       }
     },
@@ -1471,7 +1575,19 @@ export async function LoomyAuthPlugin({ client } = {}) {
       async checkin(getAuth) {
         const a = await getAuth()
         if (a?.type !== "oauth" || !a.access) throw new SignedOut("Loomy：未登录")
-        const cookie = webSessionOf(a.webSession)
+        let cookie = webSessionOf(a.webSession)
+        if (!cookie) {
+          cookie = await readOfficialWebSession()
+          if (cookie) {
+            // Keep the imported cookie beside the account so later check-ins
+            // do not depend on the official client staying open/logged in.
+            try {
+              await client?.auth?.set?.({ path: { id: ID }, body: { ...a, webSession: cookie } })
+            } catch {
+              /* Saving is best effort; this check-in can still use the cookie. */
+            }
+          }
+        }
         if (!cookie) return { outcome: "failed", message: NO_WEB_SESSION }
         const date = businessDate()
         let res
@@ -1592,6 +1708,7 @@ export const _internal = {
   beijingMidnight,
   businessDate,
   webSessionOf,
+  readOfficialWebSession,
   totalOf,
   deviceId,
   clientHeaders,

@@ -27,6 +27,7 @@ async function withEnv(vars, fn) {
 }
 
 beforeAll(async () => {
+  process.env.LOOMY_DISABLE_OFFICIAL_COOKIE = "1"
   fake = fakeLoomy()
   process.env.LOOMY_POINTS_BASE_URL = fake.gatewayUrl
   process.env.LOOMY_XFYUN_BASE_URL = fake.accountUrl
@@ -34,6 +35,7 @@ beforeAll(async () => {
 })
 
 afterAll(() => {
+  delete process.env.LOOMY_DISABLE_OFFICIAL_COOKIE
   fake.account.stop(true)
   fake.gateway.stop(true)
   fake.web.stop(true)

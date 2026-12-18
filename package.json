@@ -1,7 +1,7 @@
 {
   "name": "@magpie-community/opencode-loomy-auth",
-  "version": "0.1.21",
-  "description": "Independent modified Magpie/OpenCode provider plugin for Loomy (讯飞, loomyad.xunfei.cn), based on magpie-community/plugins packages/loomy 0.1.20; 0.1.21 fixes 429 handling. SMS sign-in, chat, models, points and website check-in.",
+  "version": "0.1.22",
+  "description": "Independent modified Magpie/OpenCode provider plugin for Loomy (讯飞, loomyad.xunfei.cn), based on magpie-community/plugins packages/loomy 0.1.20; 0.1.22 adds 429 handling and official-client web-session auto import for check-in.",
   "type": "module",
   "main": "./opencode.mjs",
   "exports": { ".": "./opencode2.mjs" },
