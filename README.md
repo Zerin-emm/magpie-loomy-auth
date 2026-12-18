@@ -46,9 +46,32 @@
 
 ## 安装（作为 Magpie 插件）
 
-本修改版以本地插件包安装。**不要用 `magpie plugin add @magpie-community/opencode-loomy-auth` 来安装本修改版**——那条命令会从上游仓库/npm 取原版 `0.1.20`，不是这里的 `0.1.21`。
+本修改版是独立的 Magpie provider 插件，支持以下三种安装方式。**不要用 `magpie plugin add @magpie-community/opencode-loomy-auth` 或 npm 包名 `@magpie-community/opencode-loomy-auth` 安装本修改版**——那会取上游原版 `0.1.20`，不是这里的 `0.1.21`。
 
-1. 将本修改版的 `magpie-community-opencode-loomy-auth-0.1.21.tgz` 放到 Magpie 插件目录下的 `dist/`（本机为 `C:\Users\admin\.config\magpie\plugins\dist\`）。
+### 方式一：Magpie 界面直接添加（推荐）
+
+Magpie 的插件页支持自行添加，不要求先发布到 npm：
+
+1. 打开 Magpie → 顶部 **插件** → **发现**。
+2. 页面底部找到 **“已有想装的?”** 输入框（占位文字：`npm 包名、GitHub 仓库 (github:owner/repo) 或本机文件夹`）。
+3. 输入本修改版的 GitHub 仓库：
+
+   ```
+   github:Zerin-emm/magpie-loomy-auth
+   ```
+
+   或点击输入框右侧的文件夹按钮，选择本机插件文件夹（包含 `package.json` 的目录，例如 `D:\wenjian\Project\Default\loomy\_loomy_upstream\packages\loomy`）。
+4. 点击右侧 **安装**。安装完成后在 Loomy 插件里登录（短信验证码或粘贴 session）。
+
+> `github:Zerin-emm/magpie-loomy-auth` 安装的是仓库默认分支 `main` 的当前内容；本仓库根目录就是插件目录（`package.json` 在根目录）。也可以从 [Release v0.1.21](https://github.com/Zerin-emm/magpie-loomy-auth/releases/tag/v0.1.21) 下载 tgz，用方式三安装。
+
+### 方式二：本机文件夹
+
+在 Magpie → 插件 → 发现 → 底部“已有想装的?”输入框右侧点击文件夹图标，选择本机插件目录（含 `package.json`）后点 **安装**；或在插件目录手动配置依赖后运行 `bun install`。
+
+### 方式三：本地 tgz（离线/手工）
+
+1. 从 [Release v0.1.21](https://github.com/Zerin-emm/magpie-loomy-auth/releases/tag/v0.1.21) 下载 `magpie-community-opencode-loomy-auth-0.1.21.tgz`，放到 Magpie 插件目录下的 `dist/`（本机为 `C:\Users\admin\.config\magpie\plugins\dist\`）。
 2. 在插件目录的 `package.json` 中把依赖指向它：
 
    ```json
@@ -61,13 +84,13 @@
    bun install --force --prefer-offline
    ```
 
-4. 登录 Loomy 账号（与原版相同）：
+### 登录
 
-   ```
-   magpie plugin login loomy     # 选「短信验证码登录」或「手动粘贴 session」；要签到就同时填网页会话 loomy_web_session
-   ```
+```
+magpie plugin login loomy     # 选「短信验证码登录」或「手动粘贴 session」；要签到就同时填网页会话 loomy_web_session
+```
 
-> 说明：包名仍为 `@magpie-community/opencode-loomy-auth`，是为了让 Magpie 把它识别为同一个 Loomy provider 插件、兼容现有依赖与账号配置；本修改版不是上游原版发布。
+> 说明：包名仍为 `@magpie-community/opencode-loomy-auth`，是为了让 Magpie 把它识别为同一个 Loomy provider 插件、兼容现有依赖与账号配置；本修改版不是上游原版发布。安装本修改版前，建议先移除/替换上游同名的 Loomy 插件，避免两个版本并存。
 
 ## 能力
 
